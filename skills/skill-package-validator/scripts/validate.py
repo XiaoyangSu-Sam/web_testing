@@ -3,7 +3,7 @@ import argparse
 import itertools
 import json
 import os
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 import re
 import stat
 import sys
@@ -21,8 +21,32 @@ LINK = re.compile(r"""\]\(\s*(?:<([^>\n]+)>|([^\s()]+))(?:\s+['"`][^'`"]*['"`])?
 RESOURCE = re.compile(r"`((?:scripts|references|assets|notebooks)/[A-Za-z0-9_./-]+\.[a-zA-Z0-9]+)`")
 
 
+DEVICE = re.compile(r"(?i)^(?:CON(?:IN\$|OUT\$)?|AUX|PRN|NUL|CLOCK\$|(?:COM|LPT)[0-9\u00b9\u00b2\u00b3])(?:\s*\.|$)")
+
+
+def workspace_target(value):
+    """Accept a named subdirectory, with no implicit workspace-wide scan."""
+    normalized = value.replace("\\", "/")
+    parts = normalized.split("/")
+    if (normalized.startswith(("/", "~")) or not any(p not in {"", "."} for p in parts)
+            or any(p == ".." or DEVICE.match(p) or p != "." and p.endswith((" ", "."))
+                   for p in parts)
+            or any(c in '<>:"|?*' or not c.isprintable() for c in value)):
+        raise ValueError
+    root = Path(os.path.abspath(value))
+    workspace = Path.cwd()
+    if root == workspace or not root.is_relative_to(workspace):
+        raise ValueError
+    return value
+
+
+def protected_model_settings(path):
+    return (path.parent.name.casefold() == "config"
+            and path.name.casefold() in {"model.yaml", "model.yml", "environment.yaml", "environment.yml"})
+
+
 def unsafe_name(name):
-    return (bool(PRIVATE.search(name)) or PureWindowsPath(name).is_reserved()
+    return (bool(PRIVATE.search(name)) or DEVICE.match(name)
             or name.endswith((" ", ".")) or any(c in name for c in ":\\\x00"))
 
 
@@ -80,6 +104,7 @@ class Check:
         self.count = 1
         self.total = 0
         self.entries = {}
+        self.directories = {''}
         self.documents = []
         self.findings = []
         self.truncated = False
@@ -146,12 +171,15 @@ class Check:
             self.flag("read-limit", item, partial=True)
             return
         try:
-            with path.open("rb") as handle:
-                if not os.path.samestat(info, os.fstat(handle.fileno())):
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+            with os.fdopen(os.open(path, flags), "rb") as handle:
+                opened = os.fstat(handle.fileno())
+                if (not os.path.samestat(info, opened) or opened.st_nlink != 1
+                        or not stat.S_ISREG(opened.st_mode) or opened.st_size != info.st_size):
                     raise ValueError
-                raw = handle.read(cap + 1)
+                raw = handle.read(info.st_size + 1)
             self.total += len(raw)
-            if b"\0" in raw or len(raw) > cap:
+            if b"\0" in raw or len(raw) != info.st_size:
                 raise ValueError
             body = raw.decode("utf-8-sig")
         except (ValueError, OSError):
@@ -188,7 +216,7 @@ class Check:
                 self.count += 1
             item = 1 if main else self.count
             path = folder / entry.name
-            if unsafe_name(entry.name):
+            if unsafe_name(entry.name) or protected_model_settings(path):
                 self.flag("private-or-unsupported-entry", item, partial=True)
                 continue
             info = path.lstat()
@@ -198,6 +226,7 @@ class Check:
                 if depth >= 10:
                     self.flag("depth-limit", item, partial=True)
                 else:
+                    self.directories.add(path.relative_to(self.root).as_posix())
                     self.visit(path, depth + 1)
             elif not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 self.flag("unsupported-or-hardlinked", item, partial=True)
@@ -228,7 +257,8 @@ class Check:
                 parts.pop()
             else:
                 parts.append(part)
-        if "/".join(parts) not in self.entries:
+        target = "/".join(parts)
+        if target not in self.entries and target not in self.directories:
             self.flag("missing-or-unavailable-target", item, line)
 
     def references(self):
@@ -270,15 +300,17 @@ class Check:
 
 def main():
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
-    parser.add_argument("--root")
+    parser.add_argument("--root", action="append")
+    parser.add_argument("--agent-lab", action="store_true")
     parser.add_argument("--python", action="store_true")
     check = Check(False)
     try:
         args, extra = parser.parse_known_args()
-        if extra or not args.root:
+        if extra or not args.root or len(args.root) != 1:
             raise ValueError
         check = Check(args.python)
-        check.run(args.root)
+        target = args.root[0]
+        check.run(workspace_target(target) if args.agent_lab else target)
     except (argparse.ArgumentError, OSError, ValueError, OverflowError, RecursionError):
         check.flag("invalid-or-inaccessible-input", partial=True)
     print(json.dumps(check.result(), separators=(",", ":")))

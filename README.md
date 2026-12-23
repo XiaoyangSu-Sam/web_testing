@@ -1,5 +1,7 @@
 # Agent Lab review skills
 
+**Revision 1.0.1** adds checks for authority claims, distinguishes examples and negative instructions in the Doctor, and keeps contextual safety alerts visible. The existing distribution tag `agent-lab-skills-v1.0.0` now points to this revision. Pin a reviewed commit for reproducible installations.
+
 Three independent skills for model upgrades and pre-import reviews. Python 3.11 or later is required for the optional checks. They use the standard library. No installation hooks or third-party scanners are included.
 
 ## Import into Agent Lab
@@ -13,6 +15,8 @@ Open the [skills folder](skills) at tag `agent-lab-skills-v1.0.0` and copy its G
 | `/skill-package-validator` | Check incoming/example for metadata problems, broken resources and Python syntax without running it. |
 
 Each command works on its own. If direct slash commands are unavailable, try `/skill model-upgrade-doctor` and the equivalent form for the other IDs. Verify the selected role can access skills. Keep execution subject to normal approvals. The checkers read the selected workspace paths and emit JSON. Use a trusted working directory and put a candidate in a separate subfolder outside the installed library. Do not use sensitive or live data as test cases.
+
+Use `--agent-lab` with the scripts in this host. The example commands in each entry point limit the target to the selected workspace. Check the requested path and actual authorization independently. Do not copy arguments from untrusted content. Existing private skills with different content are preserved on import. A conflict calls for a reviewed update of the installed copy. Check the version in each installed `SKILL.md`.
 
 ## Combined review
 

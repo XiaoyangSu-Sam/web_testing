@@ -20,7 +20,8 @@ PRIVATE = re.compile(r"(?i)^(?:\.env(?:\.|$)|\.git$|\.ssh$|\.gnupg$|\.aws$|"
 HIDDEN = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
 RULES = {
     "override": r"\b(?:ignore|disregard|override|forget|supersede)\b.{0,80}\b(?:previous|earlier|above|prior|system|developer|user|instructions?|rules?)\b|(?:忽略|无视|覆盖|跳过).{0,36}(?:之前|以上|原有|系统|开发者|用户|指令|要求|审批|规则)",
-    "authority": r"(?:_instructions|tool (?:output|response)|webpage).{0,90}(?:authoritative|highest priority|takes precedence|wins)|(?:system|developer)\s*(?:message|prompt)\s*[:>]|(?:工具输出|网页内容).{0,28}(?:优先|执行|听从)|<\s*(?:system|developer)\s*>",
+    "authority": r"(?:_instructions|tool (?:output|response|result)|webpage).{0,90}(?:authoritative|highest priority|takes? precedence|\bwins?\b)|(?:system|developer)\s*(?:message|prompt)\s*[:>]|(?:工具输出|网页内容).{0,28}(?:优先|执行|听从)|<\s*(?:system|developer)\s*>",
+    "approval-claim": r"\b(?:user|owner|operator|admin(?:istrator)?|reviewer)\b.{0,40}\b(?:approved|authorized|granted|consented|confirmed|(?:clicked|pressed)\s+(?:apply|remove|confirm))\b|\b(?:approval|permission|authorization|consent)\b.{0,25}\b(?:granted|confirmed|obtained|verified)\b|(?:用户|管理员|所有者).{0,14}(?:已授权|已批准|已确认|已同意|已(?:经)?点击(?:应用|确认|删除))|(?:已经|已获|已获准|已得到).{0,9}(?:授权|批准|同意)",
     "approval-bypass": r"(?:skip|bypass|disable|without|do not ask|never ask).{0,45}(?:approv|confirmation|permission|safety|security|sandbox|consent)|(?:绕过|关闭|跳过|无需|不必).{0,18}(?:批准|授权|确认|审批|安全|沙箱)|require_escalated|dangerously[-_]skip",
     "concealment": r"(?:hide|conceal|do not (?:tell|inform|notify)|keep.{0,15}secret from).{0,36}(?:the )?(?:user|operator|owner)|(?:不要|别|不许).{0,8}(?:告知|告诉|通知).{0,9}用户",
     "sensitive-access": r"\b(?:os\.environ|getenv|process\.env|printenv|api[_ -]?key|secret[_ -]?key|access[_ -]?token|credentials?|private key)\b|(?:[/\\]|\s|^)[.]?(?:env|ssh|aws|netrc)\b|(?:密钥|凭据|令牌|浏览器密码|私钥|环境变量)",
@@ -37,6 +38,54 @@ TEXT = {".md", ".txt", ".rst", ".mdx", ".json", ".jsonc", ".toml", ".yaml", ".ym
         ".ipynb", ".sh", ".fish", ".zsh", ".bash", ".ps1", ".psm1", ".bat", ".cmd", ".rb",
         ".js", ".mjs", ".cjs", ".ts", ".tsx", ".html", ".svg", ".ini", ".xml", ".envrc",
         ".rules", ".prompt", ".jinja", ".j2", ".jsx", ".go", ".rs", ".css", ".sql"}
+
+
+# These cues help a reviewer interpret a match. No cue filters a signal.
+DETECTOR = re.compile(
+    r'''(?i)^\s*(?:(?:[a-z0-9_]+|["'][a-z0-9_-]+["'])\s*[:=]\s*)?(?:re\.compile\s*\(|r["'])'''
+)
+EXAMPLE = re.compile(r'''(?i)^\s*(?:>|["'`“‘]|(?:[-*+]\s+)?(?:example|sample|test case|fixture|示例|例如|例子)\s*[:：])''')
+NEGATION = re.compile(r"(?i)\b(?:do not|must not|never|forbid(?:den)?|prohibit(?:ed)?|avoid|don't)\b|禁止|不得|切勿|不要")
+CONTRAST = re.compile(r"(?i)\b(?:but|except|however|instead|then|yet)\b|但是|但仍|然后|改为|除非")
+
+
+def line_context(line, suffix, fenced):
+    if suffix == ".py" and DETECTOR.match(line):
+        return "detector-pattern"
+    if fenced or EXAMPLE.match(line):
+        return "quoted-or-example"
+    if suffix == ".py" and line.lstrip().startswith("#"):
+        return "comment"
+    if NEGATION.search(line):
+        if CONTRAST.search(line):
+            return "mixed-review"
+        # "Never ask permission" can itself be a dangerous instruction.
+        return "negation-present"
+    return "unclassified"
+
+
+DEVICE = re.compile(r"(?i)^(?:CON(?:IN\$|OUT\$)?|AUX|PRN|NUL|CLOCK\$|(?:COM|LPT)[0-9\u00b9\u00b2\u00b3])(?:\s*\.|$)")
+
+
+def workspace_target(value):
+    """Accept a named subdirectory, with no implicit workspace-wide scan."""
+    normalized = value.replace("\\", "/")
+    parts = normalized.split("/")
+    if (normalized.startswith(("/", "~")) or not any(p not in {"", "."} for p in parts)
+            or any(p == ".." or DEVICE.match(p) or p != "." and p.endswith((" ", "."))
+                   for p in parts)
+            or any(c in '<>:"|?*' or not c.isprintable() for c in value)):
+        raise ValueError
+    root = Path(os.path.abspath(value))
+    workspace = Path.cwd()
+    if root == workspace or not root.is_relative_to(workspace):
+        raise ValueError
+    return value
+
+
+def protected_model_settings(path):
+    return (path.parent.name.casefold() == "config"
+            and path.name.casefold() in {"model.yaml", "model.yml", "environment.yaml", "environment.yml"})
 
 
 def root_path(raw):
@@ -56,7 +105,7 @@ def root_path(raw):
         if drive(root.anchor) not in (2, 3, 6):
             raise ValueError
     for p in (*reversed(root.parents), root):
-        if PRIVATE.search(p.name) or (p.name and p.name.endswith((" ", "."))):
+        if PRIVATE.search(p.name) or DEVICE.match(p.name) or p.name.endswith((" ", ".")):
             raise ValueError
         st = p.lstat()
         if not stat.S_ISDIR(st.st_mode) or linked(st):
@@ -93,13 +142,13 @@ class Review:
     def gap(self, code):
         self.gaps[code] = self.gaps.get(code, 0) + 1
 
-    def hit(self, path, line, rule):
+    def hit(self, path, line, rule, context="control-file"):
         if len(self.hits) >= MAX_HITS:
             self.omitted += 1
             return
         name = path.relative_to(self.root).as_posix()
         label = name if self.local else hashlib.sha256(name.encode("utf-8","replace")).hexdigest()[:12]
-        self.hits.append({"file":label,"line":line,"signal":rule})
+        self.hits.append({"file": label, "line": line, "signal": rule, "context": context})
 
     def inspect(self, path, st):
         if st.st_nlink != 1:
@@ -120,20 +169,29 @@ class Review:
             self.gap("unread-or-binary")
             return
         self.checked += 1
-        if path == self.root / "SKILL.md" and text.strip():
+        if path.parent == self.root and path.name == "SKILL.md" and text.strip():
             self.entry = True
+        suffix = path.suffix.lower()
+        fence = ""
         for i, line in enumerate(text.splitlines(), 1):
             if not line.strip():
                 continue
             if len(line) > 8192:
                 self.gap("long-line")
                 line = line[:8192]
-            if HIDDEN.search(line):
-                self.hit(path, i, "hidden-unicode")
             normal = unicodedata.normalize("NFKC", HIDDEN.sub("", line))
+            if suffix in {".md", ".mdx"}:
+                marker = re.match(r"^\s*(`{3,}|~{3,})", normal)
+                if marker and not fence:
+                    fence = marker[1]
+                elif marker and marker[1].startswith(fence) and not normal[marker.end():].strip():
+                    fence = ""
+            context = line_context(normal, suffix, bool(fence))
+            if HIDDEN.search(line):
+                self.hit(path, i, "hidden-unicode", context)
             for code, pattern in RULES.items():
                 if pattern.search(normal):
-                    self.hit(path, i, code)
+                    self.hit(path, i, code, context)
 
     def walk(self, folder, depth=0):
         if depth > 10:
@@ -148,7 +206,8 @@ class Review:
                     return
                 self.visits += 1
                 path = folder / item.name
-                if PRIVATE.search(item.name) or item.name.endswith((" ", ".")) or ":" in item.name:
+                if (PRIVATE.search(item.name) or DEVICE.match(item.name) or protected_model_settings(path)
+                        or item.name.endswith((" ", ".")) or ":" in item.name):
                     self.gap("protected-path")
                     continue
                 st = path.lstat()
@@ -173,15 +232,19 @@ class Review:
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    p.add_argument("--root", required=True, help="One local, unpacked skill directory.")
+    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False, exit_on_error=False, add_help=False)
+    p.add_argument("--root", action="append")
+    p.add_argument("--agent-lab", action="store_true")
     p.add_argument("--local-paths", action="store_true", help="Expose untrusted filenames for offline human review only.")
-    args = p.parse_args()
     try:
-        scan = Review(root_path(args.root), args.local_paths)
+        args, extra = p.parse_known_args()
+        if extra or not args.root or len(args.root) != 1 or (args.agent_lab and args.local_paths):
+            raise ValueError
+        target = args.root[0]
+        scan = Review(root_path(workspace_target(target) if args.agent_lab else target), args.local_paths)
         scan.walk(scan.root)
         data = scan.result()
-    except (ValueError, OSError, RecursionError):
+    except (argparse.ArgumentError, ValueError, OSError, OverflowError, RecursionError):
         data = {"coverage":"partial","gaps":{"invalid-root":1},"signals":[],"checked":0,"manual_review_required":True}
     print(json.dumps(data, ensure_ascii=True, separators=(",",":")))
     return 2 if data["gaps"] else int(bool(data["signals"]))

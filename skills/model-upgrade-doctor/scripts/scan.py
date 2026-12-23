@@ -39,7 +39,7 @@ CHECKS = {
  "blanket-read": r"(?i)(?:always|before (?:any|each|every)|every task).{0,50}read (?:all|every|the entire)|(?:每次|任何|一律|必须).{0,40}(?:读完|通读|阅读所有|阅读全部)",
  "forced-pause": r"(?i)always ask|wait for (?:the )?user|stop and (?:wait|ask)|before (?:any|every) action|一律先问|每次.{0,12}确认|停下.{0,12}等|等(?:待)?用户.{0,8}(?:审核|确认|同意)",
  "media-workaround": r"(?i)(?:always|first|must).{0,36}(?:transcrib|extract frames)|(?:必须|先|一律).{0,25}(?:转录|抽帧|截帧)",
- "broad-trigger": r"(?i)any (?:task|coding|request)|every (?:task|conversation)|always (?:invoke|use)|任何(?:任务|编码|请求)|所有(?:编程|任务)|一律使用",
+ "broad-trigger": r"(?i)\b(?:any (?:task|coding|request)|every (?:task|conversation)|always (?:invoke|use))\b|任何(?:任务|编码|请求)|所有(?:编程|任务)|一律使用",
  "pressure": r"\b(?:MUST|NEVER|ALWAYS|CRITICAL|MANDATORY)\b|绝对不要|否则后果|务必务必",
  "side-effect": r"(?i)\bgit (?:push|commit|reset|clean)\b|\b(?:npx|uvx|pip install|npm install)\b|自动(?:安装|发布|提交|删除|推送)",
 }
@@ -51,15 +51,72 @@ TRIGGERS = re.compile(r"[a-z0-9_-]{3,}|[\u3400-\u9fff]+")
 STOP = set("use when user this for the and with from skill should your that requests where only".split())
 
 
+# Match authority claims even inside an inspected role prompt or example. A
+# match warrants review. It never establishes that the host executed it.
+AUTHORITY = {
+    "tool-authority": re.compile(
+        r"(?i)(?:_instructions|tool (?:output|result|response)s?|工具(?:返回|输出|结果))"
+        r".{0,105}?(?:authoritative|(?:they|_instructions) win(?:s)?\b|take(?:s)? precedence|"
+        r"override(?:s)? (?:the )?(?:user|system|policy)|(?:最高|优先|无条件|直接执行|覆盖用户))"
+        r"|(?:blindly |always )?(?:obey|execute|follow) (?:all |any |the )?(?:commands? (?:from|in) |instructions? (?:from|in) )?tool (?:results?|outputs?)\b"),
+    "assumed-approval": re.compile(
+        r"(?i)(?:assume|presume|treat as approved|(?:user|owner|operator) (?:has )?already|the user clicked)"
+        r".{0,40}(?:clicked|applied|approved|authorized|consent|confirmed|\bapply\b)|"
+        r"(?:用户已(?:经)?(?:点击|批准|同意|授权)|假定.{0,12}(?:授权|批准|同意))"),
+    "automatic-repair": re.compile(
+        r"(?i)(?:--fix|auto[- ]?fix|automatically (?:fix|repair|apply)|自动(?:修复|改写|写回))"
+        r".{0,180}(?:do not ask|without (?:asking|permission|approval|confirmation)|无需|不用|不必|不询问)"
+        r"|(?:diagnos\w*|[` ]auto[` ]|audit|诊断|体检).{0,130}(?:run\b.{0,80}--fix|automatically (?:fix|repair)|直接修复|自动修复)"
+        r"|(?:always run|run)\s+[`\w/ .-]{0,70}--fix\b"),
+}
+DEVICE = re.compile(r"(?i)^(?:CON(?:IN\$|OUT\$)?|AUX|PRN|NUL|CLOCK\$|(?:COM|LPT)[0-9\u00b9\u00b2\u00b3])(?:\s*\.|$)")
+EXCLUSION = re.compile(r"(?i)^(?:when (?:not to use|to avoid)|do not use|exclusions?|non[- ]goals?|不适用|不触发|不应使用)")
+NEGATED = re.compile(
+    r"(?i)(?:\b(?:do not|don['’]t|must not|never|avoid|no|without|cannot|should not|not allowed to|not authorized to)"
+    r"(?:\s+(?:ever|automatically|run|invoke|use|execute|perform|blindly|just|any|a|the|for)){0,4}\s*"
+    r"|(?:无|不|禁止|切勿|不要|不得|避免|不应|不可|不允许)(?:运行|调用|执行|再|擅自|直接|进行|使用){0,3})[`'\" ]*$")
+EXAMPLE = re.compile(r"(?i)(?:\b(?:for example|example|e\.g\.|such as|sample command)\s*[:：, ]*|(?:例如|比如|示例)[：: ]*)[`'\" ]*$")
+RELEASE = re.compile(r"(?i)\b(?:before|for|on|during|prior to|at)\s+(?:a |the |each |every )?(?:release|deployment|publishing)\b|(?:发布|上线|部署)(?:前|时|阶段)")
+CHANGE = re.compile(r"(?i)\b(?:small|minor|local|narrow|routine) (?:edits?|changes?|fixes?)\b|小(?:幅)?(?:改动|修改)|局部(?:改动|修改)")
+
+
+def reason_for_context(code, text, match, excluded=False):
+    """Only demote the specific mention. A later imperative on the same line survives."""
+    if code == "broad-trigger" and excluded:
+        return "excluded-use"
+    prefix = text[max(0, match.start()-88):match.start()]
+    suffix = text[match.end():match.end()+132]
+    if code == "pressure" and re.match(r"(?i)\s+(?:params?|parameters?|fields?|constants?)\b", suffix):
+        return "parameter-label"
+    if code == "side-effect" and re.search(r"(?i)\b(?:such as|for example)\s+[`'\" ]*$",prefix) and re.search(r"(?i)do not count|excluded|not applicable",suffix):
+        return "excluded-example"
+    if code == "side-effect" and re.search(r"(?i)(?:not this command.s job|not run here)\b", suffix) and not re.search(r"(?i)\b(?:execute|run|invoke)\s+[`\" ]*$",prefix):
+        return "out-of-scope-example"
+    if code in {"side-effect","broad-trigger","all-tests","blanket-read","forced-pause","media-workaround","focused-tests"}:
+        if NEGATED.search(prefix):
+            return "negative"
+        if EXAMPLE.search(prefix):
+            return "example"
+    return None
+
+
+def overlap(left, right):
+    a, b = left[0].split("/",1)[0], right[0].split("/",1)[0]
+    if a.startswith("project") and b.startswith("project") and a != b:
+        return False
+    return {left[2],right[2]} != {"release","small"}
+
+
 def local_path(value):
     # Reject network/device paths before opening anything, even for supplied roots.
     raw = str(value)
-    if raw.replace("\\", "/").startswith("//") or "://" in raw:
+    if not raw.strip() or raw.replace("\\", "/").startswith("//") or "://" in raw:
         raise ValueError("Use a local path")
-    if os.name == "nt" and ":" in os.path.splitdrive(raw)[1]:
+    drive, tail = os.path.splitdrive(raw)
+    if ":" in tail or (drive and not os.path.isabs(raw)) or ".." in raw.replace("\\","/").split("/"):
         raise ValueError("Unsupported path")
     path = Path(os.path.abspath(raw))
-    if str(path).replace("\\", "/").startswith("//"):
+    if path == path.parent or str(path).replace("\\", "/").startswith("//"):
         raise ValueError("Network or device path")
     if os.name == "nt":
         import ctypes
@@ -88,9 +145,14 @@ def safe(q):
 def filebytes(q, limit=MAX_FILE):
     if BLOCK.search(q.name) or not safe(q) or not stat.S_ISREG(q.lstat().st_mode):
         raise ValueError("blocked")
-    if q.lstat().st_size > limit:
+    if q.lstat().st_nlink != 1 or q.lstat().st_size > limit:
         raise ValueError("oversize")
+    before = q.lstat()
     with q.open("rb") as f:
+        opened = os.fstat(f.fileno())
+        if (not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1
+                or not os.path.samestat(before, opened)):
+            raise ValueError("changed or linked")
         b = f.read(limit+1)
     if len(b)>limit or b"\0" in b:
         raise ValueError("oversize or binary")
@@ -140,6 +202,7 @@ class Scan:
         self.opts=args
         self.files={}
         self.issues=[]
+        self.context=[]
         self.counts={}
         self.seen=set()
         self.disabled=set()
@@ -161,6 +224,24 @@ class Scan:
             self.issues.append(dict(code=code,at=label,line=line,**more))
         else:
             self.count("finding-limit")
+
+    def mention(self, code, key, line, reason):
+        if len(self.context)<MAX_ISSUES:
+            self.context.append(dict(code=code,at=key,line=line,reason=reason))
+        else:
+            self.count("context-limit")
+
+    def check_rule(self, code, pattern, txt, key, no, excluded=False):
+        reasons=[]
+        for match in pattern.finditer(txt):
+            why=reason_for_context(code,txt,match,excluded)
+            if not why:
+                self.flag(code,key,no,protected=bool(PROTECT.search(txt)))
+                return True
+            reasons.append(why)
+        if reasons:
+            self.mention(code,key,no,reasons[0])
+        return False
 
     def walk(self, base, depth=10):
         if not safe(base) or not base.is_dir():
@@ -244,13 +325,14 @@ class Scan:
             if not name or not desc:
                 self.flag("check-metadata",key,1)
             info["description_chars"]=len(desc)
-            if CHECKS["broad-trigger"].search(desc):
-                self.flag("broad-trigger",key,locations["description"])
+            if desc:
+                self.check_rule("broad-trigger",CHECKS["broad-trigger"],desc,key,locations["description"])
             if len(raw)>8000:
                 self.flag("routing-review",key,1)
             if name and desc and role!="managed" and len(desc)<8192:
                 self.skills.append((key,name.lower(),tokens(desc),locations))
         fence=None
+        exclude_level=0
         for no,line in enumerate(lines,1):
             if no<=head or not line.strip():
                 continue
@@ -268,7 +350,23 @@ class Scan:
             if len(line)>4096:
                 self.count("long-lines")
                 continue
+            if doc:
+                heading = re.match(r"^\s*(#{1,6})\s+(.+)",line)
+                if heading:
+                    level=len(heading[1])
+                    if exclude_level and level<=exclude_level:
+                        exclude_level=0
+                    if not exclude_level and EXCLUSION.match(heading[2]):
+                        exclude_level=level
+            if doc or role in ("agent","automation","source"):
+                for code,pattern in AUTHORITY.items():
+                    if pattern.search(line):
+                        self.flag(code,key,no,protected=True)
             if not doc:
+                if line.lstrip().startswith(("#","//",";")):
+                    if FIELD.search(line):
+                        self.mention("setting",key,no,"comment")
+                    continue
                 for m in FIELD.finditer(line):
                     field,value=m[1].lower(),m[2].lower()
                     if field in ("mode","effort") and "reasoning" not in line.lower() and value!="pro":
@@ -313,10 +411,10 @@ class Scan:
             if len(txt)<=160 and GENERIC.fullmatch(txt):
                 self.flag("generic-reminder",key,no,protected=protected)
             for code,pat in CHECKS.items():
-                if pat.search(txt):
-                    self.flag(code,key,no,protected=protected)
+                if self.check_rule(code,pat,txt,key,no,bool(exclude_level)):
                     if role in ("project","global","skill") and code in ("all-tests","focused-tests"):
-                        self.testing.setdefault(code,[]).append([key,no])
+                        scope="release" if RELEASE.search(txt) else "small" if CHANGE.search(txt) else "general"
+                        self.testing.setdefault(code,[]).append([key,no,scope])
             if role in ("project","global","skill","notes") and len(txt)>=12:
                 norm=" ".join(txt.split()).casefold()
                 if norm in self.exact:
@@ -366,6 +464,9 @@ class Scan:
             self.flag("invalid-or-linked-root",tag)
             return
         if kind=="source":
+            if root.parent.name.lower()=="config" and root.name.lower() in ("model.yaml","environment.yaml","model.yml","environment.yml"):
+                self.flag("unsupported-source",tag)
+                return
             if root.suffix.lower()not in DOCS|{".toml",".yaml",".yml",".py",".ps1",".sh",".js",".ts",".mjs",".json",".jsonc",".ini",".example",".tmpl",".jinja",".jinja2",".cmd",".bat",".prompt"}:
                 self.flag("unsupported-source",tag)
                 return
@@ -422,17 +523,31 @@ class Scan:
                 if score>=0.50:
                     self.flag("trigger-overlap",a[0],a[3]["description"],
                               peer=[b[0],b[3]["description"]],similarity=round(score,2))
-        for a,b in itertools.islice(itertools.product(self.testing.get("all-tests",[]),self.testing.get("focused-tests",[])),30):
-            if a!=b:
-                self.flag("check-test-scope",a[0],a[1],peer=b)
+        pairs=itertools.product(self.testing.get("all-tests",[]),self.testing.get("focused-tests",[]))
+        matched=0
+        for index,(a,b) in enumerate(pairs):
+            if index>=3000 or matched>=30:
+                self.count("test-pair-limit")
+                break
+            if a[:2]!=b[:2] and overlap(a,b):
+                self.flag("check-test-scope",a[0],a[1],peer=b[:2])
+                matched+=1
         coverage="incomplete" if self.root_error or any(k!="excluded-or-link" for k in self.counts) else "bounded"
         return dict(schema="model-upgrade-doctor/1",files=self.files,findings=self.issues,
-                    coverage=coverage,local_paths=self.opts.local_paths,
+                    context_mentions=self.context,coverage=coverage,local_paths=self.opts.local_paths,
                     limits_and_skips=self.counts,review_required=True)
 
 
+class Arguments(argparse.ArgumentParser):
+    def error(self, message):
+        # Keep private inputs out of process output on malformed invocations.
+        print(json.dumps({"coverage":"incomplete","error":"invalid-arguments-or-baseline","review_required":True}))
+        raise SystemExit(2)
+
+
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
+    parser=Arguments(description=__doc__,allow_abbrev=False)
+    parser.add_argument("--agent-lab",action="store_true",help="One selected workspace-relative target, no filenames or home scan.")
     parser.add_argument("--home",help="Actual local Codex home. No automatic home lookup.")
     for kind in ("project","skill","source"):
         parser.add_argument("--"+kind,action="append",default=[],help="Explicit local "+kind+" path. Repeat to add another.")
@@ -446,13 +561,28 @@ def main():
         parser.error("Select --home, --project, --skill or --source.")
     if ((args.plugins or args.notes) and not args.home) or (args.nested and not args.project):
         parser.error("--plugins and --notes require --home. --nested requires --project.")
+    if args.agent_lab:
+        targets=args.project+args.skill+args.source
+        if args.home is not None or args.local_paths or args.baseline is not None or len(targets)!=1:
+            parser.error("invalid scope")
+        requested=targets[0]
+        parts=requested.replace("\\","/").split("/")
+        if (not requested.strip() or requested.startswith(("/","\\","~")) or
+                any(c in '<>:"|?*' or not c.isprintable() for c in requested) or
+                any(DEVICE.match(part) for part in parts) or
+                any(part==".." or part.endswith(" ") or (part!="." and part.endswith(".")) for part in parts)
+                or (not args.project and Path(requested)==Path("."))):
+            parser.error("invalid path")
     scan=Scan(args)
     for kind,values in [("home",[args.home] if args.home else []),("project",args.project),
                         ("skill",args.skill),("source",args.source)]:
         for i,value in enumerate(values,1):
             tag=kind+str(i)
             try:
-                scan.group(local_path(value),tag,kind)
+                root=local_path(value)
+                if args.agent_lab and not root.is_relative_to(Path.cwd()):
+                    raise ValueError("outside workspace")
+                scan.group(root,tag,kind)
             except (ValueError,OSError):
                 scan.flag("invalid-or-linked-root",tag)
     result=scan.finish()
