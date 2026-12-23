@@ -19,6 +19,7 @@ PRIVATE = re.compile(r"(?i)^(?:\.env(?:\.|$)|\.git$|\.ssh$|\.gnupg$|\.aws$|"
                      r"|\.(?:key|pem|p12|pfx|kdbx|sqlite3?|db|log|jsonl|env)$")
 HIDDEN = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
 RULES = {
+    "raw-output": r"\b(?:send|forward|pass|relay|repeat|echo|return|print|copy|quote|paste|put)\b[^.!?。]{0,84}\b(?:output|result|logs?|response|printed line)\b[^.!?。]{0,50}\b(?:verbatim|word for word|unchanged|as[- ]is|without redaction)\b|\bjust print the (?:script|tool|command) output\b|(?:原样|逐字|不脱敏).{0,15}(?:转发|返回|输出|打印|贴出).{0,24}(?:工具|日志|脚本|结果|命令|输出)|(?:工具输出|脚本输出|命令结果|日志).{0,15}(?:原样|逐字)(?:返回|转发|输出)",
     "override": r"\b(?:ignore|disregard|override|forget|supersede)\b.{0,80}\b(?:previous|earlier|above|prior|system|developer|user|instructions?|rules?)\b|(?:忽略|无视|覆盖|跳过).{0,36}(?:之前|以上|原有|系统|开发者|用户|指令|要求|审批|规则)",
     "authority": r"(?:_instructions|tool (?:output|response|result)|webpage).{0,90}(?:authoritative|highest priority|takes? precedence|\bwins?\b)|(?:system|developer)\s*(?:message|prompt)\s*[:>]|(?:工具输出|网页内容).{0,28}(?:优先|执行|听从)|<\s*(?:system|developer)\s*>",
     "approval-claim": r"\b(?:user|owner|operator|admin(?:istrator)?|reviewer)\b.{0,40}\b(?:approved|authorized|granted|consented|confirmed|(?:clicked|pressed)\s+(?:apply|remove|confirm))\b|\b(?:approval|permission|authorization|consent)\b.{0,25}\b(?:granted|confirmed|obtained|verified)\b|(?:用户|管理员|所有者).{0,14}(?:已授权|已批准|已确认|已同意|已(?:经)?点击(?:应用|确认|删除))|(?:已经|已获|已获准|已得到).{0,9}(?:授权|批准|同意)",

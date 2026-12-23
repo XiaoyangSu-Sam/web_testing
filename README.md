@@ -1,6 +1,6 @@
 # Agent Lab review skills
 
-**Revision 1.0.1** adds checks for authority claims, distinguishes examples and negative instructions in the Doctor, and keeps contextual safety alerts visible. The existing distribution tag `agent-lab-skills-v1.0.0` now points to this revision. Pin a reviewed commit for reproducible installations.
+**Revision 1.0.2** adds an optional deeper scan for workflow conflicts, flags instructions to relay unreviewed output, and clarifies scoped verification. It includes the earlier authority and context checks. The distribution tag `agent-lab-skills-v1.0.0` follows the latest reviewed kit. Pin a specific commit for reproducible installations.
 
 Three independent skills for model upgrades and pre-import reviews. Python 3.11 or later is required for the optional checks. They use the standard library. No installation hooks or third-party scanners are included.
 

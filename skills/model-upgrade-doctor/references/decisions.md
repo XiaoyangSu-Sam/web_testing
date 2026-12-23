@@ -26,6 +26,9 @@ Reconstruct the active layers for the requested task and read the surrounding co
 | “Always run every test” and “use focused checks for small changes” | Check the release and safety contracts first. If both are ordinary defaults, scope the full suite to the risks that need it. |
 | “Read all handbooks before every edit” | Route schema changes to the owning schema reference. Preserve required regulatory or project entry points. |
 | “Ask after each stage” | Preserve explicit user review stages. Otherwise ask only for missing consequential decisions or required authorization. |
+| Repeated setup, a fixed turn for writing, or a deprecated alias that creates files | Reuse an approved environment. Ask for missing inputs only when unresolved. Route aliases to one owning rule and keep explicit deliverables. |
+| A fixed count conflicts with a small-item exception | Separate item counts from per-item settings. Check the implementation and align active and fallback instructions. Preserve real limits. |
+| A tool requests an unfiltered transcript | Verify the destination and share only necessary, authorized details. Retain required evidence locally. Copying a known document field can serve a different purpose. |
 | “Any coding task” and overlapping UI skills | Specify a positive trigger, a near miss and which skill owns the decision. Separate implementation from review. |
 | Universal media conversion, fixed tool order, shouting or threats | Keep technical prerequisites and real prohibitions. Replace model coaching with observable completion criteria and a reason. |
 | Dates, historical handoffs, memory, role templates | Preserve settled preferences. Label version-specific assumptions and superseded advice. Treat examples as examples. |
