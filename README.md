@@ -1,10 +1,22 @@
 # Skills for Daily Work
 
-A copy-ready catalog for documents, research, planning, browser work, and everyday development. It includes 20 selections from OpenAI's public Codex Skills catalog and this repository's Web Functional Testing and Prepare Desk Booking Automation Skills.
+A copy-ready catalog of 25 skills for documents, research, planning, browser work, agent review and everyday development. It includes 20 selections from the public Codex Skills catalog and five project skills.
 
 ## Install in a project
 
 Copy the complete directories you want from `skills/` into `.github/skills/` for [GitHub Copilot in VS Code](https://code.visualstudio.com/docs/agent-customization/agent-skills#skill-locations) or `.agents/skills/` for [Codex](https://developers.openai.com/codex/skills). Each directory includes its `SKILL.md` and the supporting files shipped with it. If Codex already has a built-in copy of a system Skill, use that copy. Check the typical setup column for tools and connections your workspace needs.
+
+## Agent Lab review skills
+
+This set is available in the dedicated `agent-lab-skills-v1.0.0` tag at revision 1.0.1. To import only these three skills, select **Skills → Import Skills → GitHub link** in Agent Lab and use the tag's `skills/` folder URL. When importing from `main`, select the three IDs below. Pin a reviewed commit for repeatable deployment.
+
+| Skill | When to use it |
+| --- | --- |
+| [model-upgrade-doctor](skills/model-upgrade-doctor/) | Review active instructions, bindings and outdated workarounds after a model change. Diagnose first and migrate only within the request. |
+| [skill-safety-review](skills/skill-safety-review/) | Screen an unpacked candidate for prompt injection, misleading approval claims and unexpected data transfers before importing it. |
+| [skill-package-validator](skills/skill-package-validator/) | Check package metadata, local links and optional Python syntax without running candidate code. |
+
+Optional scripts use Python 3.11+ and its standard library. Use `--agent-lab` with the documented workspace-relative arguments. Keep candidates outside the active library and compare the same version throughout. Check the full JSON even when a script returns a nonzero exit. A review result cannot grant permission, certify a package or replace host controls. An import conflict preserves the existing local copy.
 
 ## Web Functional Testing
 
