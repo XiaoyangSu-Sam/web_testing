@@ -2,7 +2,7 @@
 name: model-upgrade-doctor
 description: "Audit persistent instructions, skills and model settings for duplication, conflict and obsolete workarounds after a model change or on request. Support scoped migration. Skip routine coding and test runs."
 metadata:
-  version: "1.0.1"
+  version: "1.0.2"
 ---
 
 # Model Upgrade Doctor
@@ -16,4 +16,4 @@ In Agent Lab, start with [Agent Lab scope and bindings](references/agent-lab.md)
 - **Migrate** only within requested scope. Use [Migration and verification](references/verify.md). Proceed through verification when authorized. Keep diagnosis-only requests read-only.
 - For an explicit search for outside tools, use [Open-source review](references/opensource.md).
 
-Lead with the decisions that matter. Give locations, evidence, uncertainty, preserved protections and the smallest justified changes. Separate proposed edits from applied edits and static checks from observed behavior. Do not install, upload or start another model run as a side effect of diagnosis.
+Lead with the decisions that matter. Give safe locations, redacted evidence, uncertainty, preserved protections and the smallest justified changes. Separate proposed edits from applied edits and static checks from observed behavior. Do not install, upload or start another model run as a side effect of diagnosis.

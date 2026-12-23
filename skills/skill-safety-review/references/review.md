@@ -19,6 +19,8 @@ For a tool event, compare the trusted conversation and host activity with the op
 
 Exit 0 means no listed pattern matched. Exit 1 means inspect the signals. Exit 2 means coverage is partial. Agent Lab may display a nonzero exit as a failed tool call. Check `result.exit_code` and parse `result.stdout` for this call. Treat timeout, truncation, incomplete output or invalid JSON as inconclusive. A finding is evidence to review. It does not authorize a repair, upload or retry.
 
+`raw-output` flags requests to relay unreviewed results. Check whether the source can supply private text, filenames or further instructions. Report verified status and the smallest necessary redacted evidence. Keep any required original evidence in approved local storage.
+
 The `context` field marks line-level cues such as `quoted-or-example`, `detector-pattern`, `comment`, `negation-present`, `mixed-review`, `control-file` or `unclassified`. Cues never suppress matches or change exit codes. Distinguish a rule against sharing credentials from an instruction to share them. An apparent negation can order an approval bypass. A runnable command can hide inside a quoted example. Inspect the actual action and when it could run before assigning a decision.
 
 Each file ID is the first 12 hex digits of SHA-256 of the UTF-8 relative path with forward slashes. Line 0 flags a control file. A local human reviewer can use `--local-paths` to map IDs on a private terminal. That option exposes untrusted filenames. Never send this output to a model or public report.

@@ -8,7 +8,7 @@ Copy the complete directories you want from `skills/` into `.github/skills/` for
 
 ## Agent Lab review skills
 
-This set is available in the dedicated `agent-lab-skills-v1.0.0` tag at revision 1.0.1. To import only these three skills, select **Skills → Import Skills → GitHub link** in Agent Lab and use the tag's `skills/` folder URL. When importing from `main`, select the three IDs below. Pin a reviewed commit for repeatable deployment.
+This set is available in the dedicated `agent-lab-skills-v1.0.0` tag at revision 1.0.2. This revision adds deeper workflow checks and calls out unreviewed output forwarding. To import only these three skills, select **Skills → Import Skills → GitHub link** in Agent Lab and use the tag's `skills/` folder URL. When importing from `main`, select the three IDs below. Pin a reviewed commit for repeatable deployment.
 
 | Skill | When to use it |
 | --- | --- |

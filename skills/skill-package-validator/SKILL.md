@@ -2,7 +2,7 @@
 name: skill-package-validator
 description: Validate one unpacked Skill before import or after edits. Check metadata, package layout, linked resources and optional Python syntax. Use a separate security review for untrusted behavior.
 metadata:
-  version: "1.0.1"
+  version: "1.0.2"
 ---
 
 # Skill package validator
@@ -17,4 +17,4 @@ Use the trusted installed [validator](scripts/validate.py) on the selected stabl
 
 Omit `--python` for metadata and reference checks alone. See [coverage and interpretation](references/coverage.md) for local use and result checks. Inspect the complete JSON even on a nonzero exit. Verify the event and target before reporting. Do not automatically retry or work around a denied action. If execution is unavailable, inspect only authorized metadata and links manually.
 
-Report issues by item and line, proposed remedies and residual gaps. Do not expose private content or paths.
+Report the checked revision, affected items and lines, remedies and gaps. Keep raw diagnostics and private paths local. A conflict requires checking which version is active.

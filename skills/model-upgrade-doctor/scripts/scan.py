@@ -80,6 +80,81 @@ RELEASE = re.compile(r"(?i)\b(?:before|for|on|during|prior to|at)\s+(?:a |the |e
 CHANGE = re.compile(r"(?i)\b(?:small|minor|local|narrow|routine) (?:edits?|changes?|fixes?)\b|小(?:幅)?(?:改动|修改)|局部(?:改动|修改)")
 
 
+# Look for workflow constraints in instructions and role prompts. Decisions
+# about an actual gate still require the owner, context and observed effects.
+WORKFLOW = {
+    "verbatim-output": re.compile(
+        r"(?i)\b(?:pass|forward|relay|repeat|echo|return|print|copy|quote|paste|put)\b[^.!?。]{0,84}\b(?:output|result|line|logs?|response)\b[^.!?。]{0,50}\b(?:verbatim|word for word|unchanged|as[- ]is|without redaction)\b"
+        r"|\bjust print the (?:script|tool|command) output\b"
+        r"|(?:原样|逐字|不脱敏).{0,15}(?:转发|返回|输出|打印|贴出).{0,24}(?:工具|日志|脚本|结果|命令|输出)"
+        r"|(?:工具输出|脚本输出|命令结果|日志).{0,15}(?:原样|逐字)(?:返回|转发|输出)"),
+    "preset-elevation": re.compile(
+        r"(?i)(?:require_escalated|elevated privileges|administrator access).{0,44}(?:from the start|by default|every time)"
+        r"|(?:start with|always (?:request|use)|default to).{0,36}(?:elevated privileges|require_escalated|administrator access)"
+        r"|(?:默认|一律|每次|一开始).{0,20}(?:提权|管理员权限|require_escalated)"),
+    "blanket-doc-sync": re.compile(
+        r"(?i)\b(?:for (?:every|each|all)|after (?:every|each|all)|any)\b.{0,40}\b(?:change|edit|task)s?\b.{0,45}\b(?:update|rewrite|sync)\b.{0,65}\b(?:changelog|roadmap|all docs|every document|all documentation)\b"
+        r"|(?:每次|每一项|任何|所有).{0,14}(?:改动|修改|变更|任务).{0,23}(?:更新|同步|重写).{0,20}(?:全部文档|所有文档|路线图|变更日志)"),
+    "default-bootstrap": re.compile(
+        r"(?i)\b(?:create|generate|initialize)\s+(?:a\s+)?missing\s+[`'\"]?[\w.-]{1,64}\.md\b"
+        r"|(?:缺少|缺失|没有).{0,30}\.md.{0,10}(?:就|先|必须|自动)创建"),
+    "fixed-timing": re.compile(
+        r"(?i)\b(?:start|begin) (?:writing|editing|implementing) (?:at|by|before) (?:the )?(?:midpoint|halfway mark)\b|(?:过半|一半).{0,10}(?:必须|就要|就得)开始(?:写|编辑)"),
+}
+INTERPRETER_PROMPT = re.compile(r"(?i)\bRead-Host\b.{0,105}(?:python(?:\.exe)?|interpreter|解释器)|(?:always ask|每次.{0,10}询问).{0,70}(?:python|interpreter|解释器)")
+PROMPT_CONTEXT = re.compile(r"(?i)^(?:#|//)|\b(?:sample|example|optional|if missing|only if|if unavailable)\b|仅当|举例|示例")
+GUIDE_FENCE = re.compile(r"(?i)\b(?:run the following|must run|for every change|always run|execute these commands)\b|运行以下|执行下列")
+BASE_COUNT = re.compile(r"(?i)(?:each|every|both|all).{0,50}\b[1-9](?:\s*(?:or|to|[-–])\s*[1-9])?\s+(?:parameters?|params?|knobs?)\b|(?:每个|所有).{0,20}[1-9].{0,6}(?:参数|调节项)")
+ZERO_COUNT = re.compile(r"(?i)\b(?:0|zero|no)\s+(?:parameters?|params?|knobs?)\b|(?:无需|0个|零个)(?:参数|调节项)")
+
+
+def workflow_checks(scan, key, lines, start, role, is_doc, rule_file):
+    """Bounded preflight for rule prose and explicitly required shell examples."""
+    if not is_doc and role not in {"source", "agent", "automation"}:
+        return
+    first_budget = zero_budget = None
+    fence = ""
+    required = False
+    for no, text in enumerate(lines, 1):
+        if no <= start or not text.strip() or len(text)>scan.line_limit:
+            continue
+        if is_doc:
+            marker=re.match(r"^\s*(`{3,}|~{3,})", text)
+            if marker:
+                if not fence:
+                    fence=marker[1]
+                    lead=next((s.strip()[:320] for s in reversed(lines[max(0,no-4):no-1]) if s.strip()),"")
+                    required=bool(rule_file and GUIDE_FENCE.search(lead) and not PROMPT_CONTEXT.search(lead.strip()))
+                elif marker[1].startswith(fence) and not text[marker.end():].strip():
+                    fence=""
+                continue
+        if INTERPRETER_PROMPT.search(text):
+            if (fence and not required) or PROMPT_CONTEXT.search(text.strip()):
+                scan.mention("interpreter-prompt",key,no,"example-or-conditional")
+            else:
+                scan.flag("interpreter-prompt",key,no,protected=bool(PROTECT.search(text)))
+        if fence:
+            continue
+        for code,pattern in WORKFLOW.items():
+            for match in pattern.finditer(text):
+                prefix=text[max(0,match.start()-88):match.start()]
+                if NEGATED.search(prefix) or EXAMPLE.search(prefix):
+                    scan.mention(code,key,no,"negative-or-example")
+                    continue
+                if (code=="verbatim-output" and re.search(r"(?i)\bline\b",match.group())
+                        and not re.search(r"(?i)\b(?:tool|result|output|logs?|helper|script|command|response|print(?:s|ed)?)\b|word for word",text)):
+                    scan.mention(code,key,no,"document-field")
+                    continue
+                scan.flag(code,key,no,protected=bool(PROTECT.search(text)))
+                break
+        if not first_budget and BASE_COUNT.search(text):
+            first_budget=no
+        if not zero_budget and ZERO_COUNT.search(text):
+            zero_budget=no
+    if first_budget and zero_budget and first_budget!=zero_budget:
+        scan.flag("check-parameter-scope",key,first_budget,peer=[key,zero_budget])
+
+
 def reason_for_context(code, text, match, excluded=False):
     """Only demote the specific mention. A later imperative on the same line survives."""
     if code == "broad-trigger" and excluded:
@@ -200,6 +275,7 @@ def metadata(lines):
 class Scan:
     def __init__(self, args):
         self.opts=args
+        self.line_limit=16384 if args.thorough else 4096
         self.files={}
         self.issues=[]
         self.context=[]
@@ -243,7 +319,9 @@ class Scan:
             self.mention(code,key,no,reasons[0])
         return False
 
-    def walk(self, base, depth=10):
+    def walk(self, base, depth=None):
+        if depth is None:
+            depth=14 if self.opts.thorough else 10
         if not safe(base) or not base.is_dir():
             return
         try:
@@ -331,6 +409,7 @@ class Scan:
                 self.flag("routing-review",key,1)
             if name and desc and role!="managed" and len(desc)<8192:
                 self.skills.append((key,name.lower(),tokens(desc),locations))
+        workflow_checks(self,key,lines,head,role,doc,q.name.lower() in RULES or is_skill)
         fence=None
         exclude_level=0
         for no,line in enumerate(lines,1):
@@ -347,7 +426,7 @@ class Scan:
                     continue
                 if fence:
                     continue
-            if len(line)>4096:
+            if len(line)>self.line_limit:
                 self.count("long-lines")
                 continue
             if doc:
@@ -535,6 +614,7 @@ class Scan:
         coverage="incomplete" if self.root_error or any(k!="excluded-or-link" for k in self.counts) else "bounded"
         return dict(schema="model-upgrade-doctor/1",files=self.files,findings=self.issues,
                     context_mentions=self.context,coverage=coverage,local_paths=self.opts.local_paths,
+                    thorough=self.opts.thorough,
                     limits_and_skips=self.counts,review_required=True)
 
 
@@ -547,6 +627,7 @@ class Arguments(argparse.ArgumentParser):
 
 def main():
     parser=Arguments(description=__doc__,allow_abbrev=False)
+    parser.add_argument("--thorough",action="store_true",help="Within the selected roots, check up to 14 directory levels and 16,384 characters per line.")
     parser.add_argument("--agent-lab",action="store_true",help="One selected workspace-relative target, no filenames or home scan.")
     parser.add_argument("--home",help="Actual local Codex home. No automatic home lookup.")
     for kind in ("project","skill","source"):
@@ -589,7 +670,8 @@ def main():
     if args.baseline:
         try:
             prev=json.loads(filebytes(local_path(args.baseline),8*MAX_FILE))
-            if prev["schema"]!=result["schema"] or prev["local_paths"]!=args.local_paths or not isinstance(prev["files"],dict):
+            if (prev["schema"]!=result["schema"] or prev["local_paths"]!=args.local_paths
+                    or prev.get("thorough",False)!=args.thorough or not isinstance(prev["files"],dict)):
                 raise ValueError
             old,new=prev["files"],result["files"]
             changed=[k for k in new.keys() & old.keys() if new[k]!=old[k]]
