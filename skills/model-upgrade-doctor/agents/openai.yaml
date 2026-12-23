@@ -1,0 +1,4 @@
+interface:
+  display_name: "Model Upgrade Doctor"
+  short_description: "Audit rules and skills when models change"
+  default_prompt: "Use $model-upgrade-doctor to audit my current model, agent instructions and skills in read-only mode."
